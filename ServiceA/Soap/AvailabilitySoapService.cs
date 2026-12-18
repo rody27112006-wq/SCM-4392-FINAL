@@ -1,3 +1,4 @@
+
 using ServiceB;
 using CoreWCF;
 
@@ -16,11 +17,21 @@ public class AvailabilitySoapService : IAvailabilitySoapService
     public async Task<AvailabilitySoapResponse> GetAvailability(
         AvailabilitySoapRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.ResourceId))
+        {
+            throw new FaultException("Invalid resource ID.");
+        }
+
         var grpcResponse = await _grpcClient.GetAvailabilityAsync(
             new AvailabilityRequest
             {
                 ResourceId = request.ResourceId
             });
+
+        if (!grpcResponse.Found)
+        {
+            throw new FaultException("Invalid resource ID.");
+        }
 
         return new AvailabilitySoapResponse
         {
@@ -31,3 +42,4 @@ public class AvailabilitySoapService : IAvailabilitySoapService
         };
     }
 }
+

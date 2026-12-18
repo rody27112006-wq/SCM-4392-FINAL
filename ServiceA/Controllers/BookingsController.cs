@@ -1,4 +1,5 @@
 
+
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using Grpc.Core;
@@ -26,14 +27,12 @@ namespace ServiceA.Controllers
             _notificationService = notificationService;
         }
 
-        // Get all bookings
         [HttpGet]
         public IActionResult GetAll()
         {
             return Ok(Bookings);
         }
 
-        // Get booking by ID
         [HttpGet("{id}")]
         public IActionResult GetById(int id)
         {
@@ -45,7 +44,6 @@ namespace ServiceA.Controllers
             return Ok(booking);
         }
 
-        // Check resource availability
         [HttpGet("availability/{resourceId}")]
         public async Task<IActionResult> GetAvailability(string resourceId)
         {
@@ -53,6 +51,9 @@ namespace ServiceA.Controllers
             {
                 var response = await _client.GetAvailabilityAsync(
                     new AvailabilityRequest { ResourceId = resourceId });
+
+                if (!response.Found)
+                    return NotFound("Resource not found.");
 
                 return Ok(response);
             }
@@ -62,7 +63,6 @@ namespace ServiceA.Controllers
             }
         }
 
-        // Create booking
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] Booking booking)
         {
@@ -88,19 +88,22 @@ namespace ServiceA.Controllers
                     booking.ResourceId,
                     new
                     {
-                        Event = "BookingCreated",
-                        BookingId = booking.Id,
-                        CustomerName = booking.CustomerName,
-                        Seats = booking.Seats,
+                        TransactionId = booking.Id.ToString(),
+                        ResourceId = booking.ResourceId,
+                        EventType = "BookingCreated",
+                        RemainingCapacity = response.RemainingCapacity,
                         Message = "A new booking has been created."
                     });
 
-                return Ok(new
-                {
-                    Booking = booking,
-                    response.Message,
-                    response.RemainingCapacity
-                });
+                return CreatedAtAction(
+                    nameof(GetById),
+                    new { id = booking.Id },
+                    new
+                    {
+                        Booking = booking,
+                        response.Message,
+                        response.RemainingCapacity
+                    });
             }
             catch (RpcException ex)
             {
@@ -112,7 +115,6 @@ namespace ServiceA.Controllers
             }
         }
 
-        // Adjust booking - Admin only
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Adjust(
@@ -144,8 +146,10 @@ namespace ServiceA.Controllers
                     booking.ResourceId,
                     new
                     {
-                        Event = "BookingUpdated",
-                        BookingId = booking.Id,
+                        TransactionId = booking.Id.ToString(),
+                        ResourceId = booking.ResourceId,
+                        EventType = "BookingUpdated",
+                        RemainingCapacity = response.RemainingCapacity,
                         OldSeats = oldSeats,
                         NewSeats = request.NewSeats,
                         Message = "Booking has been updated."
@@ -168,7 +172,6 @@ namespace ServiceA.Controllers
             }
         }
 
-        // Release booking - Admin only
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Release(int id)
@@ -192,10 +195,10 @@ namespace ServiceA.Controllers
                     booking.ResourceId,
                     new
                     {
-                        Event = "BookingReleased",
-                        BookingId = booking.Id,
-                        CustomerName = booking.CustomerName,
-                        Seats = booking.Seats,
+                        TransactionId = booking.Id.ToString(),
+                        ResourceId = booking.ResourceId,
+                        EventType = "BookingReleased",
+                        RemainingCapacity = response.RemainingCapacity,
                         Message = "Booking has been released."
                     });
 

@@ -1,6 +1,4 @@
-﻿
-@'
-pipeline {
+﻿pipeline {
     agent any
 
     options {
@@ -93,4 +91,3 @@ pipeline {
         }
     }
 }
-'@ | Set-Content -Encoding UTF8 .\Jenkinsfile

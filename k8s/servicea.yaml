@@ -1,0 +1,102 @@
+         
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicea
+  namespace: scm-4392
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: servicea
+  template:
+    metadata:
+      labels:
+        app: servicea
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: servicea
+          image: scm-4392-servicea:v3
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:8080"
+            - name: Grpc__ServiceBUrl
+              value: "http://serviceb:5240"
+            - name: Jwt__Issuer
+              value: "SCM4392"
+            - name: Jwt__Audience
+              value: "SCM4392Users"
+            - name: Jwt__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: JwtSecret
+            - name: Admin__Username
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: AdminUsername
+            - name: Admin__Password
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: AdminPassword
+            - name: User__Username
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: UserUsername
+            - name: User__Password
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: UserPassword
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicea
+  namespace: scm-4392
+spec:
+  type: NodePort
+  selector:
+    app: servicea
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30080
