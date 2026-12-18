@@ -23,7 +23,7 @@ client.Options.SetRequestHeader(
     "Authorization",
     $"Bearer {token}");
 
-var uri = new Uri("ws://localhost:8080/ws");
+var uri = new Uri("ws://localhost:8081/ws");
 
 try
 {

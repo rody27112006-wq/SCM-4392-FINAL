@@ -66,59 +66,172 @@ if (app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 
+
 // WebSocket Notification Endpoint
 app.Map("/ws", async context =>
 {
-    // Check WebSocket request
+    // 1. Validate JWT
+    if (context.User.Identity?.IsAuthenticated != true)
+    {
+        context.Response.StatusCode = 401;
+        return;
+    }
+
+    // 2. Check WebSocket request
     if (!context.WebSockets.IsWebSocketRequest)
     {
         context.Response.StatusCode = 400;
         return;
     }
 
-    // Get resourceId from URL
-    var resourceId = context.Request.Query["resourceId"].ToString();
-
-    if (string.IsNullOrWhiteSpace(resourceId))
-    {
-        context.Response.StatusCode = 400;
-        await context.Response.WriteAsync("resourceId is required");
-        return;
-    }
-
-    // Get notification service
     var notificationService =
         context.RequestServices.GetRequiredService<WebSocketNotificationService>();
 
-    // Accept WebSocket connection
+    var grpcClient =
+        context.RequestServices.GetRequiredService<ServiceB.TicketCapacity.TicketCapacityClient>();
+
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
 
-    // Subscribe client
-    var clientId = notificationService.Subscribe(resourceId, socket);
+    async Task SendJsonAsync(object message)
+    {
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(message);
+
+        await socket.SendAsync(
+            new ArraySegment<byte>(bytes),
+            WebSocketMessageType.Text,
+            true,
+            CancellationToken.None);
+    }
+
+    string? resourceId = null;
+    Guid clientId = Guid.Empty;
 
     try
     {
-        var buffer = new byte[1024];
+        // 3. Receive JSON subscription
+        using var stream = new MemoryStream();
+        var buffer = new byte[4096];
+        WebSocketReceiveResult result;
 
-        // Keep connection alive
-        while (socket.State == WebSocketState.Open)
+        do
         {
-            var result = await socket.ReceiveAsync(
+            result = await socket.ReceiveAsync(
                 new ArraySegment<byte>(buffer),
                 CancellationToken.None);
 
             if (result.MessageType == WebSocketMessageType.Close)
+                return;
+
+            if (result.MessageType != WebSocketMessageType.Text)
             {
-                break;
+                await SendJsonAsync(new
+                {
+                    type = "error",
+                    message = "Only JSON text messages are accepted."
+                });
+                return;
             }
+
+            stream.Write(buffer, 0, result.Count);
+
+        } while (!result.EndOfMessage);
+
+        // 4. Parse JSON
+        using var document = System.Text.Json.JsonDocument.Parse(
+            stream.ToArray());
+
+        var root = document.RootElement;
+
+        if (!root.TryGetProperty("action", out var action) ||
+            !string.Equals(
+                action.GetString(),
+                "subscribe",
+                StringComparison.OrdinalIgnoreCase) ||
+            !root.TryGetProperty("resourceId", out var resource) ||
+            string.IsNullOrWhiteSpace(resource.GetString()))
+        {
+            await SendJsonAsync(new
+            {
+                type = "error",
+                message = "Invalid subscription request."
+            });
+            return;
+        }
+
+      resourceId = resource.GetString()!;
+
+        // 5. Validate resource through gRPC
+        var availability = await grpcClient.GetAvailabilityAsync(
+            new ServiceB.AvailabilityRequest
+            {
+                ResourceId = resourceId
+            });
+
+        if (!availability.Found)
+        {
+            await SendJsonAsync(new
+            {
+                type = "error",
+                message = "Resource not found.",
+                resourceId
+            });
+            return;
+        }
+
+        // 6. Subscribe client
+        clientId = notificationService.Subscribe(resourceId, socket);
+
+        // 7. Send acknowledgement
+        await SendJsonAsync(new
+        {
+            type = "subscribed",
+            success = true,
+            resourceId,
+            message = "Subscription successful."
+        });
+
+        // 8. Keep connection alive
+        while (socket.State == WebSocketState.Open)
+        {
+            var receive = await socket.ReceiveAsync(
+                new ArraySegment<byte>(buffer),
+                CancellationToken.None);
+
+            if (receive.MessageType == WebSocketMessageType.Close)
+                break;
+        }
+    }
+    catch (System.Text.Json.JsonException)
+    {
+        if (socket.State == WebSocketState.Open)
+        {
+            await SendJsonAsync(new
+            {
+                type = "error",
+                message = "Invalid JSON."
+            });
+        }
+    }
+    catch (Grpc.Core.RpcException)
+    {
+        if (socket.State == WebSocketState.Open)
+        {
+            await SendJsonAsync(new
+            {
+                type = "error",
+                message = "Availability service is unavailable."
+            });
         }
     }
     finally
     {
-        // Unsubscribe client
-        notificationService.Unsubscribe(resourceId, clientId);
+        if (resourceId != null && clientId != Guid.Empty)
+        {
+            notificationService.Unsubscribe(resourceId, clientId);
+        }
 
-        if (socket.State == WebSocketState.Open)
+        if (socket.State == WebSocketState.Open ||
+            socket.State == WebSocketState.CloseReceived)
         {
             await socket.CloseAsync(
                 WebSocketCloseStatus.NormalClosure,
@@ -127,7 +240,6 @@ app.Map("/ws", async context =>
         }
     }
 });
-
 // Map Controllers
 app.MapControllers();
 
