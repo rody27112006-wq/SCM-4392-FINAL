@@ -1,0 +1,36 @@
+﻿services:
+  serviceb:
+    build:
+      context: .
+      dockerfile: ServiceB/Dockerfile
+    expose:
+      - "5240"
+    environment:
+      ASPNETCORE_URLS: "http://+:5240"
+    networks:
+      - scm-network
+
+  servicea:
+    build:
+      context: .
+      dockerfile: ServiceA/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      ADMIN_USERNAME: "${ADMIN_USERNAME:?ADMIN_USERNAME is required}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}"
+      USER_USERNAME: "${USER_USERNAME:?USER_USERNAME is required}"
+      USER_PASSWORD: "${USER_PASSWORD:?USER_PASSWORD is required}"
+      ASPNETCORE_URLS: "http://+:8080"
+      Grpc__ServiceBUrl: "http://serviceb:5240"
+      Jwt__Issuer: "SCM4392"
+      Jwt__Audience: "SCM4392-Clients"
+      Jwt__SecretKey: "${JWT_SECRET:?JWT_SECRET is required}"
+    depends_on:
+      - serviceb
+    networks:
+      - scm-network
+
+networks:
+  scm-network:
+    driver: bridge

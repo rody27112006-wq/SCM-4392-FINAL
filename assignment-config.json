@@ -1,0 +1,22 @@
+{
+  "AssignmentNumber": 4392,
+  "Project": "Events",
+  "ServiceA": "Booking",
+  "ServiceB": "TicketCapacity",
+  "Namespace": "scm-4392",
+  "InitialResources": [
+    {
+      "ResourceId": "4392-R1",
+      "Capacity": 4412
+    },
+    {
+      "ResourceId": "4392-R2",
+      "Capacity": 4417
+    },
+    {
+      "ResourceId": "4392-R3",
+      "Capacity": 4422
+    }
+  ],
+  "MaximumSeatsPerBooking": 3
+}
