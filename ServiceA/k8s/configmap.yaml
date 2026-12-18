@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scm-4392-config
+  namespace: scm-4392
+data:
+  ASPNETCORE_URLS_A: "http://+:8080"
+  ASPNETCORE_URLS_B: "http://+:5240"
+  GRPC_SERVICEB_URL: "http://serviceb:5240"
+  JWT_ISSUER: "SCM4392"
+  JWT_AUDIENCE: "SCM4392-Clients"

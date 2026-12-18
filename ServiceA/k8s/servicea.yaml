@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicea
+  namespace: scm-4392
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: servicea
+  template:
+    metadata:
+      labels:
+        app: servicea
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: servicea
+          image: scm-4392-servicea:v3
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              valueFrom:
+                configMapKeyRef:
+                  name: scm-4392-config
+                  key: ASPNETCORE_URLS_A
+            - name: Grpc__ServiceBUrl
+              valueFrom:
+                configMapKeyRef:
+                  name: scm-4392-config
+                  key: GRPC_SERVICEB_URL
+            - name: Jwt__Issuer
+              valueFrom:
+                configMapKeyRef:
+                  name: scm-4392-config
+                  key: JWT_ISSUER
+            - name: Jwt__Audience
+              valueFrom:
+                configMapKeyRef:
+                  name: scm-4392-config
+                  key: JWT_AUDIENCE
+            - name: ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: ADMIN_USERNAME
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: ADMIN_PASSWORD
+            - name: USER_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: USER_USERNAME
+            - name: USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: USER_PASSWORD
+            - name: Jwt__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: scm-4392-secrets
+                  key: JWT_SECRET
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicea
+  namespace: scm-4392
+spec:
+  selector:
+    app: servicea
+  ports:
+    - port: 8080
+      targetPort: 8080
+  type: ClusterIP

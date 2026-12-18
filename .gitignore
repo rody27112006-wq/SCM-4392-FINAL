@@ -14,3 +14,9 @@
 
 # Docker
 .docker/
+
+# Docker image archives
+*.tar
+
+# Project archives
+*.zip
