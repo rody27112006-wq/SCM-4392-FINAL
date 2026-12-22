@@ -1,83 +1,155 @@
 ﻿
+using Microsoft.OpenApi;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
-
+using System.Net.WebSockets;
+using System.Text.Json;
 
 using CoreWCF;
 using CoreWCF.Configuration;
 using CoreWCF.Description;
 using ServiceA.Soap;
 using ServiceA.Services;
-using System.Net.WebSockets;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add Controllers
+// ===============================
+// 1. Controllers and Swagger
+// ===============================
+
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-// Configure JWT Authentication
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
     {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-
-            ValidateAudience = true,
-            ValidAudience = builder.Configuration["Jwt:Audience"],
-
-            ValidateLifetime = true,
-
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(
-                    builder.Configuration["Jwt:SecretKey"]!)),
-
-            ClockSkew = TimeSpan.Zero
-        };
+        Title = "SCM 4392 Ticket Booking API",
+        Version = "v1",
+        Description = "REST API for ticket booking and resource management."
     });
 
-// Register gRPC Client
-builder.Services.AddGrpcClient<ServiceB.TicketCapacity.TicketCapacityClient>(options =>
-{
-    options.Address = new Uri(builder.Configuration["Grpc:ServiceBUrl"] ?? "http://localhost:5240");
+    options.AddSecurityDefinition("Bearer",
+        new OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            In = ParameterLocation.Header,
+            Description = "Enter your JWT access token."
+        });
+
+    options.AddSecurityRequirement(document =>
+        new OpenApiSecurityRequirement
+        {
+            [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+        });
 });
 
-// Register SOAP
+// ===============================
+// 2. JWT Authentication
+// ===============================
+
+builder.Services.AddAuthentication(
+    JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters =
+            new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = builder.Configuration["Jwt:Issuer"],
+
+                ValidateAudience = true,
+                ValidAudience = builder.Configuration["Jwt:Audience"],
+
+                ValidateLifetime = true,
+
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    Encoding.UTF8.GetBytes(
+                        builder.Configuration["Jwt:SecretKey"]!)),
+
+                ClockSkew = TimeSpan.Zero
+            };
+    });
+
+// ===============================
+// 3. gRPC Client
+// ===============================
+
+builder.Services.AddGrpcClient<
+    ServiceB.TicketCapacity.TicketCapacityClient>(options =>
+{
+    options.Address = new Uri(
+        builder.Configuration["Grpc:ServiceBUrl"]
+        ?? "http://localhost:5240");
+});
+
+// ===============================
+// 4. SOAP Registration
+// ===============================
+
 builder.Services.AddServiceModelServices();
 builder.Services.AddServiceModelMetadata();
+
 builder.Services.AddSingleton<AvailabilitySoapService>();
 
-// Register WebSocket Notifications
+// ===============================
+// 5. WebSocket Notifications
+// ===============================
+
 builder.Services.AddSingleton<WebSocketNotificationService>();
 
 var app = builder.Build();
 
-// Enable WebSockets
-app.UseWebSockets();
+// ===============================
+// 6. Swagger Middleware
+// ===============================
 
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+
+    app.UseSwagger();
+
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint(
+            "/swagger/v1/swagger.json",
+            "SCM 4392 API");
+    });
 }
+
+// ===============================
+// 7. WebSockets
+// ===============================
+
+app.UseWebSockets();
+
+// ===============================
+// 8. Authentication
+// ===============================
 
 app.UseAuthentication();
 app.UseAuthorization();
 
+// ===============================
+// 9. WebSocket Endpoint
+// ===============================
 
-// WebSocket Notification Endpoint
 app.Map("/ws", async context =>
 {
-    // 1. Validate JWT
+    // Validate JWT
     if (context.User.Identity?.IsAuthenticated != true)
     {
         context.Response.StatusCode = 401;
         return;
     }
 
-    // 2. Check WebSocket request
+    // Check WebSocket request
     if (!context.WebSockets.IsWebSocketRequest)
     {
         context.Response.StatusCode = 400;
@@ -85,16 +157,19 @@ app.Map("/ws", async context =>
     }
 
     var notificationService =
-        context.RequestServices.GetRequiredService<WebSocketNotificationService>();
+        context.RequestServices.GetRequiredService<
+            WebSocketNotificationService>();
 
     var grpcClient =
-        context.RequestServices.GetRequiredService<ServiceB.TicketCapacity.TicketCapacityClient>();
+        context.RequestServices.GetRequiredService<
+            ServiceB.TicketCapacity.TicketCapacityClient>();
 
-    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    using var socket =
+        await context.WebSockets.AcceptWebSocketAsync();
 
     async Task SendJsonAsync(object message)
     {
-        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(message);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(message);
 
         await socket.SendAsync(
             new ArraySegment<byte>(bytes),
@@ -108,8 +183,9 @@ app.Map("/ws", async context =>
 
     try
     {
-        // 3. Receive JSON subscription
+        // Receive subscription JSON
         using var stream = new MemoryStream();
+
         var buffer = new byte[4096];
         WebSocketReceiveResult result;
 
@@ -129,6 +205,7 @@ app.Map("/ws", async context =>
                     type = "error",
                     message = "Only JSON text messages are accepted."
                 });
+
                 return;
             }
 
@@ -136,9 +213,9 @@ app.Map("/ws", async context =>
 
         } while (!result.EndOfMessage);
 
-        // 4. Parse JSON
-        using var document = System.Text.Json.JsonDocument.Parse(
-            stream.ToArray());
+        // Parse JSON
+        using var document =
+            JsonDocument.Parse(stream.ToArray());
 
         var root = document.RootElement;
 
@@ -155,17 +232,19 @@ app.Map("/ws", async context =>
                 type = "error",
                 message = "Invalid subscription request."
             });
+
             return;
         }
 
-      resourceId = resource.GetString()!;
+        resourceId = resource.GetString()!;
 
-        // 5. Validate resource through gRPC
-        var availability = await grpcClient.GetAvailabilityAsync(
-            new ServiceB.AvailabilityRequest
-            {
-                ResourceId = resourceId
-            });
+        // Validate resource through gRPC
+        var availability =
+            await grpcClient.GetAvailabilityAsync(
+                new ServiceB.AvailabilityRequest
+                {
+                    ResourceId = resourceId
+                });
 
         if (!availability.Found)
         {
@@ -175,13 +254,15 @@ app.Map("/ws", async context =>
                 message = "Resource not found.",
                 resourceId
             });
+
             return;
         }
 
-        // 6. Subscribe client
-        clientId = notificationService.Subscribe(resourceId, socket);
+        // Subscribe client
+        clientId =
+            notificationService.Subscribe(resourceId, socket);
 
-        // 7. Send acknowledgement
+        // Send acknowledgement
         await SendJsonAsync(new
         {
             type = "subscribed",
@@ -190,7 +271,7 @@ app.Map("/ws", async context =>
             message = "Subscription successful."
         });
 
-        // 8. Keep connection alive
+        // Keep connection alive
         while (socket.State == WebSocketState.Open)
         {
             var receive = await socket.ReceiveAsync(
@@ -201,7 +282,7 @@ app.Map("/ws", async context =>
                 break;
         }
     }
-    catch (System.Text.Json.JsonException)
+    catch (JsonException)
     {
         if (socket.State == WebSocketState.Open)
         {
@@ -227,7 +308,9 @@ app.Map("/ws", async context =>
     {
         if (resourceId != null && clientId != Guid.Empty)
         {
-            notificationService.Unsubscribe(resourceId, clientId);
+            notificationService.Unsubscribe(
+                resourceId,
+                clientId);
         }
 
         if (socket.State == WebSocketState.Open ||
@@ -240,10 +323,17 @@ app.Map("/ws", async context =>
         }
     }
 });
-// Map Controllers
+
+// ===============================
+// 10. REST Controllers
+// ===============================
+
 app.MapControllers();
 
-// Configure SOAP Endpoint
+// ===============================
+// 11. SOAP Endpoint
+// ===============================
+
 app.UseServiceModel(serviceBuilder =>
 {
     serviceBuilder.AddService<AvailabilitySoapService>();
@@ -261,6 +351,9 @@ var serviceMetadataBehavior =
 
 serviceMetadataBehavior.HttpGetEnabled = true;
 
-app.Run();
+// ===============================
+// 12. Run Application
+// ===============================
 
+app.Run();
 
